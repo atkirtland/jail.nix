@@ -6,7 +6,9 @@
 
     You can push additional bubblewrap arguments by appending the bash
     array `$RUNTIME_ARGS`. This allows you to modify the bubblewrap flags
-    to be dependent on runtime conditions.
+    to be dependent on runtime conditions. These flags are appended after the
+    declared arguments. To emit arguments at this position, append to
+    `BWRAP_ARGS` instead.
 
     Note that anything added here is *not* run inside the jail. To run
     arbitrary things at runtime inside the jail see

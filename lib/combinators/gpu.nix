@@ -28,7 +28,7 @@ in
         for DEV in "$1"/"$DOMAIN":*; do
           if [ -d "$DEV" ]; then
             if [ -e "$DEV/drm" ]; then
-              RUNTIME_ARGS+=(--ro-bind "$DEV" "$DEV")
+              BWRAP_ARGS+=(--ro-bind "$DEV" "$DEV")
             else
               # This may be a bridge, look for GPUs within:
               bind-gpus "$DEV"

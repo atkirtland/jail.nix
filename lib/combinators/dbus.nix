@@ -7,27 +7,21 @@
   ...
 }:
 let
-  inherit (combinators)
-    add-cleanup
-    add-runtime
-    compose
-    defer
-    include-once
-    noescape
-    readwrite
-    set-env
-    unsafe-dbus
-    ;
+  inherit (combinators) add-cleanup add-runtime compose defer include-once runtime rw-bind ro-bind;
+  socketPath = "/run/jail.nix/dbus";
+  ruleTypes = [ "own" "talk" "see" "call" "broadcast" ];
+
 in
 {
-  sig = "{ own? :: [String], talk? :: [String], see? :: [String], call? :: [String], broadcast? :: [String] } -> Permission";
+  sig = "{ enable? :: Condition, own? :: [String], talk? :: [String], see? :: [String], call? :: [String], broadcast? :: [String] } -> Permission";
   doc = ''
     Grants access to dbus, using
     [`xdg-dbus-proxy`](https://github.com/flatpak/xdg-dbus-proxy) (inside a
     jail itself) to filter messages that can be sent/received.
 
-    All of the args in the passed attrset turn into arguments for
-    `xdg-dbus-proxy`. They are all optional.
+    The optional `enable` boolean or shell condition selects rules at launch.
+    The remaining fields become filter arguments for `xdg-dbus-proxy`.
+    When enabled, the jail receives the filtered session bus at `${socketPath}`.
 
     Example:
     ```
@@ -50,6 +44,7 @@ in
   '';
   impl =
     {
+      enable ? true,
       own ? [ ],
       talk ? [ ],
       see ? [ ],
@@ -57,69 +52,48 @@ in
       broadcast ? [ ],
     }:
     compose [
-      # Just set the options on state so dbus can be called multiple times
       (helpers.pushState "dbusPermissions" {
-        inherit
-          own
-          talk
-          see
-          call
-          broadcast
-          ;
+        inherit enable own talk see call broadcast;
       })
-      # Then add deferred runtime logic to spin up xdg-dbus-proxy:
       (include-once "dbus" (
         defer (
           state:
           let
             proxy = jail "xdg-dbus-proxy" pkgs.xdg-dbus-proxy [
-              unsafe-dbus
-              (readwrite (noescape "\"$PROXIED_DBUS_SOCKET_DIR\""))
+              (ro-bind (runtime.var "JAIL_DBUS_HOST_SOCKET") (runtime.var "JAIL_DBUS_HOST_SOCKET"))
+              (rw-bind (runtime.var "JAIL_DBUS_DIR") (runtime.var "JAIL_DBUS_DIR"))
             ];
-
-            getFlags =
-              type:
-              lib.pipe state.dbusPermissions [
-                (map (p: p.${type}))
-                lib.flatten
-                lib.unique
-                (map (id: "--${type}=${lib.escapeShellArg id}"))
-              ];
-
-            args = [
-              "--filter"
-            ]
-            ++ getFlags "own"
-            ++ getFlags "talk"
-            ++ getFlags "see"
-            ++ getFlags "call"
-            ++ getFlags "broadcast";
+            appendRules = rule: ''
+              if ${helpers.condition rule.enable}; then
+                jail_dbus_enabled=yes
+                jail_dbus_rules+=(${lib.escapeShellArgs (lib.concatMap
+                  (type: map (id: "--${type}=${id}") rule.${type}) ruleTypes)})
+              fi
+            '';
           in
           compose [
             (add-runtime ''
-              PROXIED_DBUS_SOCKET_DIR=$(mktemp -d)
-              export PROXIED_DBUS_SOCKET_DIR
-              PROXIED_DBUS_SOCKET="$PROXIED_DBUS_SOCKET_DIR/socket"
-              mkfifo "$PROXIED_DBUS_SOCKET_DIR/ready"
-              exec {XDG_DBUS_PROXY_READY_FD}<>"$PROXIED_DBUS_SOCKET_DIR/ready"
-              ${lib.getExe proxy} \
-                "$DBUS_SESSION_BUS_ADDRESS" \
-                "$PROXIED_DBUS_SOCKET" \
-                --fd="$XDG_DBUS_PROXY_READY_FD" \
-                ${lib.concatStringsSep " " args} \
-                &
-              PROXY_PID=$!
-              IFS= read -rn1 -u "$XDG_DBUS_PROXY_READY_FD"
-            '')
-            (add-cleanup ''
-              kill "$PROXY_PID"
-              if [ -e "''${PROXIED_DBUS_SOCKET_DIR-}" ]; then
-                rm -rf "$PROXIED_DBUS_SOCKET_DIR"
+              jail_dbus_enabled=no
+              jail_dbus_rules=()
+              ${lib.concatMapStringsSep "\n" appendRules state.dbusPermissions}
+              BWRAP_ARGS+=(--unsetenv DBUS_SESSION_BUS_ADDRESS)
+              if [[ "$jail_dbus_enabled" == yes ]]; then
+                ${builtins.readFile ../dbus-runtime.sh}
+                jail_dbus_start ${lib.getExe proxy} ${lib.getExe' pkgs.dbus "dbus-send"}
+                BWRAP_ARGS+=(--ro-bind "$JAIL_DBUS_DIR/bus" ${socketPath}
+                  --setenv DBUS_SESSION_BUS_ADDRESS unix:path=${socketPath})
               fi
             '')
-            (readwrite (noescape "\"$PROXIED_DBUS_SOCKET_DIR\""))
-            (set-env "DBUS_SESSION_BUS_ADDRESS" (noescape "\"unix:path=$PROXIED_DBUS_SOCKET\""))
-          ] state
+            (add-cleanup ''
+              if [[ -n "''${jail_dbus_pid:-}" ]]; then
+                kill "$jail_dbus_pid" 2>/dev/null || true
+                wait "$jail_dbus_pid" 2>/dev/null || true
+              fi
+              if [[ -n "''${JAIL_DBUS_DIR:-}" ]]; then
+                rm -rf -- "$JAIL_DBUS_DIR"
+              fi
+            '')
+          ] (state // { env = builtins.removeAttrs state.env [ "DBUS_SESSION_BUS_ADDRESS" ]; })
         )
       ))
     ];

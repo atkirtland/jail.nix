@@ -1,4 +1,4 @@
-{ ... }:
+{ combinators, ... }:
 {
   sig = "String -> Permission";
   doc = ''
@@ -7,5 +7,5 @@
     Nothing is escaped, it is the caller's responsibility to ensure
     everything is properly escaped.
   '';
-  impl = args: state: state // { cmd = "${state.cmd} ${args}"; };
+  impl = args: combinators.add-runtime "BWRAP_ARGS+=(${args})";
 }

@@ -12,7 +12,7 @@ in
   '';
   impl = include-once "time-zone" (add-runtime ''
     if [ -L /etc/localtime ]; then
-      RUNTIME_ARGS+=(
+      BWRAP_ARGS+=(
         --ro-bind "$(realpath /etc/localtime)" "$(readlink /etc/localtime)"
         --symlink "$(readlink /etc/localtime)" /etc/localtime
       )

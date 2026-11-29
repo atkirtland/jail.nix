@@ -10,7 +10,7 @@ in
   impl = include-once "camera" (add-runtime ''
     for v in /dev/video*; do
       [ -e "$v" ] || continue
-      RUNTIME_ARGS+=(--dev-bind "$v" "$v")
+      BWRAP_ARGS+=(--dev-bind "$v" "$v")
     done
   '');
 }

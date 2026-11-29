@@ -1,12 +1,15 @@
-{ combinators, ... }:
+{ combinators, helpers, ... }:
 let
-  inherit (combinators) escape unsafe-add-raw-args;
+  inherit (combinators) unsafe-add-raw-args;
+  inherit (helpers) bindPath;
 in
 {
-  sig = "String -> String -> Permission";
+  sig = "PathValue -> PathValue -> Permission";
   doc = ''
     Binds the specified path on the host to a path in the jail as read-write
     if it exists.
+
+    Both paths can be literal paths or values such as `runtime.var "target_dir"`.
 
     Example:
     ```nix
@@ -14,5 +17,5 @@ in
     try-rw-bind "/foo" "/bar"
     ```
   '';
-  impl = from: to: unsafe-add-raw-args "--bind-try ${escape from} ${escape to}";
+  impl = from: to: unsafe-add-raw-args "--bind-try ${bindPath from} ${bindPath to}";
 }

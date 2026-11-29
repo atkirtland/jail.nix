@@ -1,14 +1,17 @@
-{ combinators, ... }:
+{ combinators, helpers, ... }:
 let
-  inherit (combinators) escape unsafe-add-raw-args;
+  inherit (combinators) unsafe-add-raw-args;
+  inherit (helpers) bindPath;
 in
 {
-  sig = "String -> String -> Permission";
+  sig = "PathValue -> PathValue -> Permission";
   doc = ''
     Binds the specified path on the host to a path in the jail as read-only.
 
     This will error if the host file does not exist. If you want to be
     tolerant of missing files, see [try-ro-bind](#try-ro-bind).
+
+    Both paths can be literal paths or values such as `runtime.var "target_dir"`.
 
     Example:
     ```nix
@@ -16,5 +19,5 @@ in
     ro-bind "/foo" "/bar"
     ```
   '';
-  impl = from: to: unsafe-add-raw-args "--ro-bind ${escape from} ${escape to}";
+  impl = from: to: unsafe-add-raw-args "--ro-bind ${bindPath from} ${bindPath to}";
 }

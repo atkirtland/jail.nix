@@ -8,6 +8,8 @@ jailNixCfg@{
 let
   inherit (pkgs) lib;
 
+  helpers = import ./helpers.nix pkgs;
+
   builtinCombinators = (import ./combinators.nix jailNixCfg jail).combinators;
 
   allCombinators = builtinCombinators // additionalCombinators builtinCombinators;
@@ -63,18 +65,12 @@ let
       ++ (with builtinCombinators; [
         (
           s:
-          # See `--unshare-*` in BWRAP(1)
-          lib.pipe
-            [ "user" "ipc" "pid" "net" "uts" "cgroup" ]
-            [
-              (lib.filter (ns: !(s.namespaces.${ns} or false)))
-              (map (ns: "--unshare-${ns}"))
-              (builtins.concatStringsSep " ")
-              unsafe-add-raw-args
-            ]
-            s
+          compose (map (
+            ns: when (helpers.notCondition (s.namespaces.${ns} or false))
+              (unsafe-add-raw-args "--unshare-${ns}")
+          ) [ "user" "ipc" "pid" "net" "uts" "cgroup" ]) s
         )
-        (s: if s.newSession then unsafe-add-raw-args "--new-session" s else s)
+        (s: when s.newSession (unsafe-add-raw-args "--new-session") s)
         (s: if s.dieWithParent then unsafe-add-raw-args "--die-with-parent" s else s)
         (
           s:
@@ -89,7 +85,9 @@ let
       # Build jailed app from state
       ++ [
         (state: ''
+          BWRAP_ARGS=()
           RUNTIME_ARGS=()
+          ${lib.optionalString (state.dbusPermissions != [ ]) "unset JAIL_DBUS_DIR jail_dbus_pid"}
           ${
             if builtins.length state.cleanup > 0 then
               ''
@@ -104,7 +102,7 @@ let
           ${state.runtime}
           ${
             if builtins.length state.cleanup > 0 then "" else "exec "
-          }${state.cmd} "''${RUNTIME_ARGS[@]}" -- ${state.entry} ${state.argv}
+          }${state.cmd} "''${BWRAP_ARGS[@]}" "''${RUNTIME_ARGS[@]}" -- ${state.entry} ${state.argv}
         '')
         (
           text:

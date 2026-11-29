@@ -60,6 +60,67 @@ spec = parallel $ inTestM $ do
       |]
         `shouldOutput` "bar\n"
 
+  describe "runtime bind paths" $ do
+    it "passes sources and destinations containing spaces as single arguments" $ do
+      tmpDir <- getTestDir
+      liftIO $ writeFile (tmpDir </> "source file") "contents\n"
+      [i|
+        jail "test" (sh "cat '/target file'") (c: [
+          (c.add-runtime ("source=" + lib.escapeShellArg #{toNixString (tmpDir </> "source file")} + "; destination='/target file'"))
+          (c.ro-bind (c.runtime.var "source") (c.runtime.var "destination"))
+        ])
+      |]
+        `shouldOutput` "contents\n"
+
+    it "fails when a selected bind needs an unset variable" $ do
+      (exitCode, _, stderr) <-
+        runNixDrvWithExitCode
+          [i|
+            jail "test" (sh "exit 0") (c: [
+              (c.try-rw-bind (c.runtime.var "missing_source") "/target")
+            ])
+          |]
+      liftIO $ do
+        exitCode `shouldBe` ExitFailure 1
+        stderr `shouldContain` "missing_source"
+
+    it "skips a disabled bind without resolving its variables" $ do
+      [i|
+        jail "test" (sh "test ! -e /target && echo skipped") (c: [
+          (c.when false (c.try-ro-bind (c.runtime.var "missing_source") "/target"))
+        ])
+      |]
+        `shouldOutput` "skipped\n"
+
+    it "mounts a read-only child after a writable parent" $ do
+      tmpDir <- getTestDir
+      liftIO $ do
+        createDirectoryIfMissing True (tmpDir </> "parent")
+        writeFile (tmpDir </> "parent/child") ""
+        writeFile (tmpDir </> "child") "readonly\n"
+      [i|
+        jail "test" (sh "touch /target/writable && ! touch /target/child 2>/dev/null && cat /target/child") (c: [
+          (c.add-runtime ("parent=" + lib.escapeShellArg #{toNixString (tmpDir </> "parent")}))
+          (c.when true (c.rw-bind (c.runtime.var "parent") "/target"))
+          (c.ro-bind #{toNixString (tmpDir </> "child")} "/target/child")
+        ])
+      |]
+        `shouldOutput` "readonly\n"
+      liftIO $ doesFileExist (tmpDir </> "parent/writable") `shouldReturn` True
+
+    it "continues to append legacy runtime arguments after declared arguments" $ do
+      tmpDir <- getTestDir
+      liftIO $ do
+        writeFile (tmpDir </> "before") "declared\n"
+        writeFile (tmpDir </> "after") "appended\n"
+      [i|
+        jail "test" (sh "cat /target") (c: [
+          (c.add-runtime ("RUNTIME_ARGS+=(--ro-bind " + lib.escapeShellArg #{toNixString (tmpDir </> "after")} + " /target)"))
+          (c.ro-bind #{toNixString (tmpDir </> "before")} "/target")
+        ])
+      |]
+        `shouldOutput` "appended\n"
+
   describe "fido-token" $ do
     let createFakeHidraw reportDescriptor devContents path = do
           liftIO $ do

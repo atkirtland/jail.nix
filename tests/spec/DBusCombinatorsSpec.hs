@@ -48,6 +48,31 @@ spec = inTestM $ do
       liftIO $ signals `shouldBe` ["some message"]
 
   describe "dbus" $ do
+    it "leaves the bus unset when every rule is disabled" $ do
+      withEnv "DBUS_SESSION_BUS_ADDRESS" "unix:path=/missing" $
+        [i|
+          jail "test" (sh ''test -z "''${DBUS_SESSION_BUS_ADDRESS-}" && echo disabled'') (c: [
+            (c.dbus { enable = false; talk = [ "example.Unused" ]; })
+          ])
+        |]
+          `shouldOutput` "disabled\n"
+
+    it "selects D-Bus rules at launch" $ do
+      mockBusName <- mkMockBusName
+      (output, calls) <- withDBusClient mockBusName $ \client -> do
+        withMockDBusMethodHandler client mockMethod "allowed" $ do
+          runNixDrv
+            [i|
+              jail "send-dbus" (#{callDBusMethodNixDrv mockBusName mockMethod "argument"}) (c: [
+                (c.add-runtime "allow_bus=yes")
+                (c.dbus { enable = ''[[ "$allow_bus" == yes ]]''; talk = [ #{toNixString $ DBus.formatBusName mockBusName} ]; })
+                (c.dbus { enable = false; own = [ #{toNixString $ DBus.formatBusName mockBusName} ]; })
+              ])
+            |]
+      liftIO $ do
+        output `shouldBe` "   allowed"
+        calls `shouldBe` ["argument"]
+
     describe "sending signals from within the jail" $ do
       it "filters all signals if there are no rules" $ do
         mockBusName <- mkMockBusName

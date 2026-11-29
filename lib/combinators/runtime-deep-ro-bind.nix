@@ -26,7 +26,7 @@ in
           NIX_STORE_PATH="$1"
           while read -r P; do
             if [ "$P" != "" ]; then
-              RUNTIME_ARGS+=(--ro-bind "$P" "$P")
+              BWRAP_ARGS+=(--ro-bind "$P" "$P")
             fi
           done <<< "$(${pkgs.nix}/bin/nix-store --query --requisites "$NIX_STORE_PATH")"
         }
@@ -45,7 +45,7 @@ in
           fi
           case $(stat -c '%F' "$PATH_TO_BIND") in
             'regular file'|socket)
-              RUNTIME_ARGS+=(--ro-bind "$PATH_TO_BIND" "$PATH_TO_BIND")
+              BWRAP_ARGS+=(--ro-bind "$PATH_TO_BIND" "$PATH_TO_BIND")
             ;;
             directory)
               for DIR_ENTRY in "$PATH_TO_BIND"/*; do
@@ -55,7 +55,7 @@ in
             ;;
             'symbolic link')
               LINK_PATH=$(realpath "$PATH_TO_BIND")
-              RUNTIME_ARGS+=(--symlink "$LINK_PATH" "$PATH_TO_BIND")
+              BWRAP_ARGS+=(--symlink "$LINK_PATH" "$PATH_TO_BIND")
               if [[ "$LINK_PATH" == /nix/store/* ]]; then
                 bindNixStoreClosure "$LINK_PATH"
               else
