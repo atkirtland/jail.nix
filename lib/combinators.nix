@@ -1,5 +1,6 @@
 {
   pkgs,
+  executables ? (import ../config.nix).executables,
   suppressExperimentalWarnings ? false,
   ...
 }:
@@ -13,6 +14,7 @@ let
     lib.nameValuePair (lib.removeSuffix ".nix" fileName) (
       import ./combinators/${fileName} {
         inherit
+          executables
           combinators
           helpers
           jail

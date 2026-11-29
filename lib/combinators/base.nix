@@ -1,16 +1,19 @@
 {
   combinators,
   pkgs,
+  executables,
   helpers,
   ...
 }:
 let
   inherit (combinators)
+    add-runtime
     add-path
     add-pkg-deps
     ro-bind
     compose
     fwd-env
+    try-fwd-env
     unsafe-add-raw-args
     ;
 in
@@ -27,8 +30,8 @@ in
       * Sets up a fake dev at `/dev` (Using `--dev /dev` bwrap args)
       * Sets up a tmpfs at `/tmp` (Using `--tmpfs /tmp` bwrap args)
       * Sets up a tmpfs at your home (Using `--tmpfs ~` bwrap args)
-      * Adds coreutils to the package deps (`add-pkg-deps [ pkgs.coreutils ]`)
-      * Binds `/bin/sh` from `pkgs.bash` and adds `/bin` to `$PATH`
+      * With nixpkgs coreutils, adds it to the package deps (`add-pkg-deps [ pkgs.coreutils ]`)
+      * Binds `/bin/sh` from the configured Bash source and adds `/bin` to `$PATH`
         (`ro-bind "''${pkgs.bash}/bin/sh" "/bin/sh"`)
       * Clears the environment except `LANG`, `HOME` and `TERM`
 
@@ -38,18 +41,22 @@ in
     use it in a custom
     [`basePermissions`](advanced-configuration.md#basepermissions).
   '';
-  impl = compose [
+  impl = compose ([
     (unsafe-add-raw-args "--proc /proc")
     (unsafe-add-raw-args "--dev /dev")
     (unsafe-add-raw-args "--tmpfs /tmp")
     (unsafe-add-raw-args "--tmpfs ~")
+  ] ++ (if executables.bash == "host" then [
+    (add-runtime (builtins.readFile ../scripts/host-shell.sh))
+    (add-path "/bin")
+  ] else [
     (ro-bind "${pkgs.bash}/bin/sh" "/bin/sh")
     (add-path "/bin")
     (helpers.pushState "additionalRuntimeClosures" pkgs.bash)
-    (add-pkg-deps [ pkgs.coreutils ])
+  ]) ++ pkgs.lib.optional (executables.coreutils == "nixpkgs") (add-pkg-deps [ pkgs.coreutils ]) ++ [
     (unsafe-add-raw-args "--clearenv")
-    (fwd-env "LANG")
+    ((if executables.bash == "host" then try-fwd-env else fwd-env) "LANG")
     (fwd-env "HOME")
-    (fwd-env "TERM")
-  ];
+    ((if executables.bash == "host" then try-fwd-env else fwd-env) "TERM")
+  ]);
 }

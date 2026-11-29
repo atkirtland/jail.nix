@@ -18,6 +18,7 @@ in
         {
           pkgs = prev;
         }
+        // fwdOptsKey "config"
         // fwdOptsKey "additionalCombinators"
         // fwdOptsKey "basePermissions"
         // fwdOptsKey "bubblewrapPackage"

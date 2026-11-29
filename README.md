@@ -77,3 +77,15 @@ projects, but this isn't finished yet. In the meantime, if you need help
 jailing software, run into issues, or have suggestions, feel free to join
 [#jail.nix:woh.place](https://matrix.to/#/#jail.nix:woh.place) on matrix, or
 [open an issue](https://todo.sr.ht/~alexdavid/jail.nix).
+
+### Host launcher integration
+
+Sandboxers can call `jail.renderHostApp name hostPath permissions` to export a
+Bash launcher. Configure Bubblewrap, Bash, coreutils, and shadow as `"host"`
+through `config.executables` when constructing the library with `lib.extend`.
+Pass the absolute path of the executable on the target host as a string.
+The launcher mounts that file and standard host library directories read-only.
+The renderer rejects Nix store references.
+
+For jail-nix-codex, define the app and its sandbox settings in an app profile
+and export it with the sandboxer's `lib.renderHostProfile` entry point.

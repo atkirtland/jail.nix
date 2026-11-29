@@ -1,8 +1,9 @@
 jailNixCfg@{
   pkgs,
   additionalCombinators ? _: { },
-  basePermissions ? import ./base-permissions.nix pkgs,
-  bubblewrapPackage ? pkgs.bubblewrap,
+  basePermissions ? null,
+  bubblewrapPackage ? null,
+  config ? import ../config.nix,
   ...
 }:
 let
@@ -10,7 +11,15 @@ let
 
   helpers = import ./helpers.nix pkgs;
 
-  builtinCombinators = (import ./combinators.nix jailNixCfg jail).combinators;
+  defaults = (import ../config.nix).executables;
+  executables = lib.mapAttrs (
+    name: source:
+    if builtins.elem source [ "host" "nixpkgs" ] then source
+    else throw "jail.nix: executables.${name} must be host or nixpkgs"
+  ) (defaults // (config.executables or { }));
+  hostBubblewrap = bubblewrapPackage == null && executables.bubblewrap == "host";
+  allHost = hostBubblewrap && lib.all (source: source == "host") (builtins.attrValues executables);
+  builtinCombinators = (import ./combinators.nix (jailNixCfg // { inherit executables; }) jail).combinators;
 
   allCombinators = builtinCombinators // additionalCombinators builtinCombinators;
 
@@ -28,12 +37,14 @@ let
     else
       throw "Unknown combinator type ${t}. Must be a function, list, or null";
 
-  jail =
-    name: exe: permissions:
+  render =
+    standalone: name: exe: permissions:
     let
       initialState = {
         name = name;
-        cmd = lib.getExe bubblewrapPackage;
+        cmd =
+          if hostBubblewrap then ''"$jail_bwrap"''
+          else lib.getExe (if bubblewrapPackage == null then pkgs.bubblewrap else bubblewrapPackage);
         entry = if builtins.typeOf exe == "string" then lib.escapeShellArg exe else lib.getExe exe;
         argv = "\"$@\"";
         runtime = "";
@@ -53,7 +64,11 @@ let
     in
     lib.pipe initialState (
       # Permissions shared by all invocations of jail
-      (normalizePermissionsToList basePermissions)
+      (normalizePermissionsToList (
+        if jailNixCfg ? basePermissions then basePermissions
+        else if standalone then combinators: with combinators; [ base fake-passwd ]
+        else import ./base-permissions.nix pkgs
+      ))
 
       # Permissions for this specific jail
       ++ (normalizePermissionsToList permissions)
@@ -85,6 +100,12 @@ let
       # Build jailed app from state
       ++ [
         (state: ''
+          ${lib.optionalString hostBubblewrap ''
+            if ! jail_bwrap=$(type -P bwrap); then
+              printf '%s\n' 'jail.nix: host bwrap is required on PATH' >&2
+              exit 1
+            fi
+          ''}
           BWRAP_ARGS=()
           RUNTIME_ARGS=()
           ${lib.optionalString (state.dbusPermissions != [ ]) "unset JAIL_DBUS_DIR jail_dbus_pid"}
@@ -104,34 +125,65 @@ let
             if builtins.length state.cleanup > 0 then "" else "exec "
           }${state.cmd} "''${BWRAP_ARGS[@]}" "''${RUNTIME_ARGS[@]}" -- ${state.entry} ${state.argv}
         '')
-        (
-          text:
-          pkgs.writeShellApplication {
-            inherit name text;
-            runtimeInputs = [ pkgs.coreutils ];
-          }
-        )
-
-        # Add additional properties on the jailed derivation
-        (
-          jailed:
-          jailed
-          # forward man pages
-          // lib.optionalAttrs (exe ? man) { inherit (exe) man; }
-
-          # forward `shellPath`
-          // lib.optionalAttrs (exe ? shellPath) { inherit (exe) shellPath; }
-
-          # forward `override`
-          // lib.optionalAttrs (exe ? override) {
-            override = overrideFn: jail name (exe.override overrideFn) permissions;
-          }
-        )
       ]
     );
+
+  hostScript = text: ''
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ${text}
+  '';
+
+  jail = name: exe: permissions:
+    let
+      text = render false name exe permissions;
+      runtimeInputs = lib.optional (executables.coreutils == "nixpkgs") pkgs.coreutils;
+      jailed =
+        if executables.bash == "host" then
+          pkgs.writeTextFile {
+            inherit name;
+            destination = "/bin/${name}";
+            executable = true;
+            text = hostScript ''
+              ${lib.optionalString (runtimeInputs != [ ]) "export PATH=${lib.makeBinPath runtimeInputs}:$PATH"}
+              ${text}
+            '';
+            meta.mainProgram = name;
+          }
+        else pkgs.writeShellApplication { inherit name text runtimeInputs; };
+    in
+    jailed
+    // lib.optionalAttrs (exe ? man) { inherit (exe) man; }
+    // lib.optionalAttrs (exe ? shellPath) { inherit (exe) shellPath; }
+    // lib.optionalAttrs (exe ? override) {
+      override = overrideFn: jail name (exe.override overrideFn) permissions;
+    };
 
 in
 {
   combinators = allCombinators;
+  renderHostApp = name: hostPath: permissions:
+    let
+      script = hostScript (render true name hostPath (
+        [ (builtinCombinators.ro-bind hostPath hostPath) ]
+        ++ map (path: builtinCombinators.try-ro-bind path path) [
+          "/lib"
+          "/lib32"
+          "/lib64"
+          "/usr/lib"
+          "/usr/lib32"
+          "/usr/lib64"
+          "/etc/ld.so.cache"
+        ]
+        ++ normalizePermissionsToList permissions
+      ));
+    in
+    if !allHost then
+      throw "jail.nix: renderHostApp requires host executable settings and no Bubblewrap package override"
+    else if !builtins.isString hostPath || !lib.hasPrefix "/" hostPath then
+      throw "jail.nix: renderHostApp requires an absolute host executable path as a string"
+    else if builtins.hasContext script || lib.hasInfix "/nix/store" script then
+      throw "jail.nix: standalone scripts cannot reference the Nix store"
+    else script;
   __functor = _: jail;
 }
