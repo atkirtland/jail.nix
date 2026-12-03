@@ -191,6 +191,22 @@ spec = parallel $ inTestM $ do
       |]
         `shouldOutput` "this runs outside of the jail\nf3bbbd66a63d4bf1747940578ec3d0103530e21d  -\n"
 
+    it "supports passing multiple argv correctly" $ do
+      [i|
+        jail "test" (sh ''hostecho 1 "2 3" "4'5" '6\\7' '') (c: [
+          (c.jail-to-host-channel "hostecho" ''
+            printf "arg: %s\n" "$@"
+          '')
+        ])
+      |]
+        `shouldOutput` unindent
+          [i|
+              arg: 1
+              arg: 2 3
+              arg: 4'5
+              arg: 6\\7
+          |]
+
   describe "network" $ do
     it "grants network access to the jailed program" $ do
       out <-
