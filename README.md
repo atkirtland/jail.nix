@@ -87,5 +87,9 @@ Pass the absolute path of the executable on the target host as a string.
 The launcher mounts that file and standard host library directories read-only.
 The renderer rejects Nix store references.
 
+For filtered session D-Bus access, also set `executables.dbus = "host"` and
+use the `dbus` combinator. The launcher looks up `xdg-dbus-proxy` and
+`dbus-send` on the host's PATH and mounts the filtered socket into the app jail.
+
 For jail-nix-codex, define the app and its sandbox settings in an app profile
 and export it with the sandboxer's `lib.renderHostProfile` entry point.

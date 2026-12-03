@@ -4,5 +4,6 @@
     bash = "nixpkgs";
     coreutils = "nixpkgs";
     shadow = "nixpkgs";
+    dbus = "nixpkgs";
   };
 }

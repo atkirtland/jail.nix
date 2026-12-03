@@ -18,7 +18,8 @@ let
     else throw "jail.nix: executables.${name} must be host or nixpkgs"
   ) (defaults // (config.executables or { }));
   hostBubblewrap = bubblewrapPackage == null && executables.bubblewrap == "host";
-  allHost = hostBubblewrap && lib.all (source: source == "host") (builtins.attrValues executables);
+  allHost = hostBubblewrap
+    && lib.all (name: executables.${name} == "host") [ "bash" "coreutils" "shadow" ];
   builtinCombinators = (import ./combinators.nix (jailNixCfg // { inherit executables; }) jail).combinators;
 
   allCombinators = builtinCombinators // additionalCombinators builtinCombinators;
@@ -159,13 +160,10 @@ let
       override = overrideFn: jail name (exe.override overrideFn) permissions;
     };
 
-in
-{
-  combinators = allCombinators;
-  renderHostApp = name: hostPath: permissions:
+  renderHostAppWith = { bindExecutable ? true }: name: hostPath: permissions:
     let
       script = hostScript (render true name hostPath (
-        [ (builtinCombinators.ro-bind hostPath hostPath) ]
+        lib.optional bindExecutable (builtinCombinators.ro-bind hostPath hostPath)
         ++ map (path: builtinCombinators.try-ro-bind path path) [
           "/lib"
           "/lib32"
@@ -185,5 +183,10 @@ in
     else if builtins.hasContext script || lib.hasInfix "/nix/store" script then
       throw "jail.nix: standalone scripts cannot reference the Nix store"
     else script;
+in
+{
+  combinators = allCombinators;
+  inherit renderHostAppWith;
+  renderHostApp = renderHostAppWith {};
   __functor = _: jail;
 }

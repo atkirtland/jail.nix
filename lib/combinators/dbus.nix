@@ -1,5 +1,6 @@
 {
   combinators,
+  executables,
   helpers,
   jail,
   lib,
@@ -16,8 +17,9 @@ in
   sig = "{ enable? :: Condition, own? :: [String], talk? :: [String], see? :: [String], call? :: [String], broadcast? :: [String] } -> Permission";
   doc = ''
     Grants access to dbus, using
-    [`xdg-dbus-proxy`](https://github.com/flatpak/xdg-dbus-proxy) (inside a
-    jail itself) to filter messages that can be sent/received.
+    [`xdg-dbus-proxy`](https://github.com/flatpak/xdg-dbus-proxy) to filter
+    messages. With `executables.dbus = "host"`, the launcher runs the proxy
+    and `dbus-send` from the host's PATH. The nixpkgs proxy runs in its own jail.
 
     The optional `enable` boolean or shell condition selects rules at launch.
     The remaining fields become filter arguments for `xdg-dbus-proxy`.
@@ -79,7 +81,15 @@ in
               BWRAP_ARGS+=(--unsetenv DBUS_SESSION_BUS_ADDRESS)
               if [[ "$jail_dbus_enabled" == yes ]]; then
                 ${builtins.readFile ../dbus-runtime.sh}
-                jail_dbus_start ${lib.getExe proxy} ${lib.getExe' pkgs.dbus "dbus-send"}
+                ${if executables.dbus == "host" then ''
+                  if ! jail_dbus_proxy=$(type -P xdg-dbus-proxy) ||
+                     ! jail_dbus_send=$(type -P dbus-send); then
+                    jail_dbus_error 'host xdg-dbus-proxy and dbus-send are required on PATH'
+                  fi
+                  jail_dbus_start "$jail_dbus_proxy" "$jail_dbus_send"
+                '' else ''
+                  jail_dbus_start ${lib.getExe proxy} ${lib.getExe' pkgs.dbus "dbus-send"}
+                ''}
                 BWRAP_ARGS+=(--ro-bind "$JAIL_DBUS_DIR/bus" ${socketPath}
                   --setenv DBUS_SESSION_BUS_ADDRESS unix:path=${socketPath})
               fi
